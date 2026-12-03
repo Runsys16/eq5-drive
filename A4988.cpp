@@ -48,6 +48,7 @@ void A4988::selPas16(){
     digitalWrite( MS1   , HIGH);
     digitalWrite( MS2   , HIGH);
     digitalWrite( MS3   , HIGH);
+    divPas = 1;
 }
 //------------------------------------------------------------------------------
 // Change le pas
@@ -56,6 +57,7 @@ void A4988::selPas8(){
     digitalWrite( MS1   , HIGH);
     digitalWrite( MS2   , HIGH);
     digitalWrite( MS3   , LOW);
+    divPas = 2;
 }
 //------------------------------------------------------------------------------
 // Change le pas
@@ -64,6 +66,7 @@ void A4988::selPas4(){
     digitalWrite( MS1   , LOW);
     digitalWrite( MS2   , HIGH);
     digitalWrite( MS3   , LOW);
+    divPas = 4;
 }
 //------------------------------------------------------------------------------
 // Change le pas
@@ -72,6 +75,7 @@ void A4988::selPas2(){
     digitalWrite( MS1   , HIGH);
     digitalWrite( MS2   , LOW);
     digitalWrite( MS3   , LOW);
+    divPas = 8;
 }
 //------------------------------------------------------------------------------
 // Change le pas
@@ -80,6 +84,7 @@ void A4988::selPas(){
     digitalWrite( MS1   , LOW);
     digitalWrite( MS2   , LOW);
     digitalWrite( MS3   , LOW);
+    divPas = 16;
 }
 //------------------------------------------------------------------------------
 //
@@ -103,6 +108,7 @@ void    A4988::setSens(bool b)     {
 //------------------------------------------------------------------------------
 //
 //------------------------------------------------------------------------------
+
 void    A4988::step()     { 
     if( bStep )    {
         digitalWrite(STEP, LOW);
@@ -113,9 +119,19 @@ void    A4988::step()     {
         bStep = true;
     }
 }
+
 //------------------------------------------------------------------------------
 //
 //------------------------------------------------------------------------------
+/*
+void A4988::step(bool b) { 
+    step();
+    if (b && bStep) {
+        if (bSens) cpt += divPas;
+        else       cpt -= divPas;
+    }
+}
+*/
 void    A4988::step(bool b)     { 
     step();
     if( b && bStep )    {

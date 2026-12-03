@@ -10,6 +10,7 @@
 //------------------------------------------------------------------------------
 class A4988{
     private:
+	    int divPas; // Multiplicateur de pas selon le mode MS1/MS2/MS3 (1 en 1/16, 16 en pas entier)
         int MS1, MS2, MS3;
         int EN, RST, STEP, DIR;
 

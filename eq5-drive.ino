@@ -5,7 +5,7 @@
 // Liste des commandes
 //------------------------------------------------------------------------------
 //   Dx  : Change la vitesse par",
-//   g   : Affiche les positions de la monture et son etat",
+//   g   : Affiche l'etat de la monture",
 //   j   : Active/Desactive le joystick",
 // j0,j1		
 //   M   : Mode relatif/absolu",
@@ -64,7 +64,7 @@
 #define TIMER3          1600        //0.1ms
 //------------------------------------------------------------------------------
 #define PAS_CHERCHE     150
-#define VERSION         "1.0.7"
+#define VERSION         "1.1.0"
 //------------------------------------------------------------------------------
 #define EEPROM_MAGIC0	'#'
 #define EEPROM_MAGIC1	'!'
@@ -183,6 +183,9 @@ int		xJoy = 512;
 int		yJoy = 512;
 int     signeJoyAD = 1;
 int     signeJoyDC = 1;
+//---------------- USB ---------------------------------------------------------
+String	bufferSerie = ""; // Stocke les caractères au fur et à mesure qu'ils arrivent
+//------------------------------------------------------------------------------
 #define JOY_NONE      1
 #define JOY_DC        2
 #define JOY_AD        3
@@ -1009,8 +1012,10 @@ void printPosition(void)    {
         cptPosition = cptMili + 500.0;//10000.0;
         cad = drvAD.getCount();
         cdc = drvDC.getCount();
+        //Serial.print("-α");
         Serial.print("-a");
         Serial.println( PAS2DEG(cad), DEC );
+        //Serial.print("-δ");
         Serial.print("-d");
         Serial.println( PAS2DEG(cdc), DEC );
     }
@@ -1323,7 +1328,7 @@ void decodeCmd( String s)  {
         Serial.println("--STOP--");
         break;
     //-------------------------------------------------------------------------
-    // Autorise/interdi l'affichage printPos
+    // Autorise/interdit l'affichage de la position (α, δ)
     //-------------------------------------------------------------------------
     case 'p':
         bPrintPos = !bPrintPos;
@@ -1398,7 +1403,7 @@ void decodeCmd( String s)  {
 
         break;
     //-------------------------------------------------------------------------
-    // ARRET D'URGENCE
+    // Pas Sideral
     //-------------------------------------------------------------------------
     case 'V':
         f = getFloat(&s[1]);
@@ -1518,6 +1523,25 @@ void decodeCmd( String s)  {
 //-----------------------------------------------------------------------------
 // 400000 pas = 86.5 deg
 //------------------------------------------------------------------------------
+void readCommand() {
+  // Vide le tampon sans jamais attendre (0 ms de pause)
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+
+    // Si on reçoit la fin de ligne (\n) ou un point-virgule (;), on traite la commande immédiatement !
+    if (c == '\n' || c == ';') {
+      if (bufferSerie.length() > 0) {
+        decodeCmd(bufferSerie);
+        bufferSerie = ""; // Vide le buffer pour la commande suivante
+      }
+    } 
+    else if (c != '\r') { // On ignore le retour chariot (\r) s'il y en a un
+      bufferSerie += c;
+    }
+  }
+}
+/*
+
 void readCommand()  {
     String s = Serial.readString();
     s[s.length()-1] = 0;
@@ -1532,6 +1556,7 @@ void readCommand()  {
         s = &s[n+1];
     }
 } 
+*/
 //-----------------------------------------------------------------------------
 //
 //------------------------------------------------------------------------------
@@ -1699,6 +1724,8 @@ void chercheSuivant()   {
 //------------------------------------------------------------------------------
 //long c0 = 0;
 void loop() {
+	//Serial.print( "SERIAL_RX_BUFFER_SIZE " );
+	//Serial.println( SERIAL_RX_BUFFER_SIZE, DEC);
     if ( Serial.available() )       readCommand();
 
     if ( bCherche )                 chercheSuivant();
