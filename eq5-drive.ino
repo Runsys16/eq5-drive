@@ -64,7 +64,7 @@
 #define TIMER3          1600        //0.1ms
 //------------------------------------------------------------------------------
 #define PAS_CHERCHE     150
-#define VERSION         "1.1.0"
+#define VERSION         "1.2.0"
 //------------------------------------------------------------------------------
 #define EEPROM_MAGIC0	'#'
 #define EEPROM_MAGIC1	'!'
@@ -145,6 +145,18 @@ long    cptAD = 0;
 int     vitAD = -1;
 int		uSelPas = 1;
 //------------------------------------------------------------------------------
+// Paramètres d'accélération et boîte de vitesses (Moteurs A755 actuels)
+//------------------------------------------------------------------------------
+#define VIT_DEPART      12      // Vitesse de démarrage douce (12 + 2 = 14 tics -> ~714 pas/s)
+#define VIT_CROISIERE   3       // Vitesse max GoTo (3 + 2 = 5 tics -> 2 000 pas/s en pas entier = 4 000 demi-pas/s)
+#define ACCEL_TICS      40      // Accélère d'un cran toutes les 4.0 ms (40 tics de 0.1 ms)
+#define SEUIL_APPROCHE  2317    // Dernier 0.5° (~4634 / 2) : repasse en demi-pas pour l'accostage fin
+
+int     cptAccelDC  = 0;        // Compteur de temps pour la rampe d'accélération DC
+int     cptAccelAD  = 0;        // Compteur de temps pour la rampe d'accélération AD
+bool    bApprocheDC = false;    // true quand DC est dans les derniers 0.5° (mode demi-pas lent)
+bool    bApprocheAD = false;    // true quand AD est dans les derniers 0.5° (mode demi-pas lent)
+//------------------------------------------------------------------------------
 bool    bPrintPos = true   ;
 bool    bJoy = false;
 bool    bOk = false;
@@ -223,6 +235,15 @@ f_bool		B;
 //	!!! Attention : (TRES IMPORTANT) les librairies ont été modifiées pour utiliser la nouvelle gestion du temps
 //	La variable cpt est utilisé pour USB  voir fichier lib/print.cpp
 //-----------------------------------------------problem-------------------------------
+/*
+Bloc 2 : L'interruption ISR(TIMER3_COMPA_vect) (lignes 245 à 279)
+
+Voici ce que l'on change dans les deux blocs if ( vitDC != -1 ) et if ( vitAD != -1 ) :
+1. La rampe d'accélération : Si on n'est ni au joystick (!bJoy) ni dans les derniers 0,5° (!bApprocheDC), 
+on décrémente vitDC toutes les ACCEL_TICS (4,0 ms) jusqu'à atteindre VIT_CROISIERE.
+2. La durée du front HIGH : On passe de 4 tics (400 µs) à 2 tics (200 µs), ce qui est bien propre 
+pour tes bobines A755 tout en gagnant 200 µs à chaque pas.
+*/
 ISR(TIMER3_COMPA_vect)										// timer compare interrupt service routine
 {
     cptMili++;
@@ -237,6 +258,9 @@ ISR(TIMER3_COMPA_vect)										// timer compare interrupt service routine
             }
 	    }
 	}
+	
+	
+/*
 	//---------------------------------------------------------------------------------
 	//
 	// DECLINAISON		DC
@@ -277,6 +301,76 @@ ISR(TIMER3_COMPA_vect)										// timer compare interrupt service routine
         }
 	    cptAD++;												    //  incremente le var.compteur de temps
 	}
+
+
+*/
+
+
+
+
+
+	//---------------------------------------------------------------------------------
+	//
+	// DECLINAISON DC
+	//
+	//---------------------------------------------------------------------------------
+	if ( vitDC != -1 ) {
+		if ( !bJoy && !bApprocheDC && vitDC > VIT_CROISIERE ) {
+		    cptAccelDC++;
+		    if ( cptAccelDC >= ACCEL_TICS ) {
+		        cptAccelDC = 0;
+		        vitDC--;
+		    }
+		}
+
+		if ( !drvDC.getStep() ) {
+		    if ( cptDC >= (vitDC*uSelPas) ) {
+		        cptDC = 0;
+		        drvDC.step(true);
+		    }
+		}
+		else {
+		    if ( cptDC >= (2*uSelPas) ) {
+		        cptDC = 0;
+		        drvDC.step(true);
+		    }
+		}
+		cptDC++; // incremente le var.compteur de temps
+	}
+	//---------------------------------------------------------------------------------
+	//
+	// ASCENTION DROITE AD
+	//
+	//---------------------------------------------------------------------------------
+	if ( vitAD != -1 ) {
+		if ( !bJoy && !bApprocheAD && vitAD > VIT_CROISIERE ) {
+		    cptAccelAD++;
+		    if ( cptAccelAD >= ACCEL_TICS ) {
+		        cptAccelAD = 0;
+		        vitAD--;
+		    }
+		}
+
+		if ( !drvAD.getStep() ) {
+		    if ( cptAD >= (vitAD*uSelPas) ) {
+		        cptAD = 0;
+		        drvAD.step(true);
+		    }
+		}
+		else {
+		    if ( cptAD >= (2*uSelPas) ) {
+		        cptAD = 0;
+		        drvAD.step(true);
+		    }
+		}
+		cptAD++; // incremente le var.compteur de temps
+	}
+
+
+
+
+
+
 	//---------------------------------------------------------------------------------
 	//
 	//   SUIVI ROTATION TERRE OU RATRAPAGE
@@ -1128,6 +1222,55 @@ void changeRotDC()  {
     	B.b.bRotDC = false;
     }
 }
+/*
+J'ai vérifié ton fichier : le Bloc 1 et le Bloc 2 sont parfaitement intégrés, propres, 
+sans erreur de syntaxe et les anciens blocs sont bien commentés au-dessus.
+Voici maintenant le Bloc 3 (le dernier bloc !) qui pilote la "boîte de vitesses" :
+1. Au démarrage d'un GoTo (startMoveAD et startMoveDC) :
+	• Si la distance est supérieure à 0,5° (SEUIL_APPROCHE = 2317), on passe en pas entier 
+	(selPas()) et on démarre la rampe à VIT_DEPART (12).
+	• Si la distance est courte (< 0,5°), on reste directement en demi-pas (selPas2()) à vitesse 
+	modérée (defVit = 6).
+2. À l'approche de la cible (dans computePosition()) :
+	• Dès qu'il reste moins de SEUIL_APPROCHE (0,5°), on repasse automatiquement en demi-pas (selPas2()) 
+	et on réduit vitAD / vitDC à 6 pour finir au demi-pas près sans inertie.
+3. À l'arrêt d'urgence (case 'n':) :
+	• On remet bien les drivers en selPas2() pour que le suivi sidéral ou le joystick retrouve sa résolution 
+	normale.
+*/
+//------------------------------------------------------------------------------
+// Lance un déplacement AD avec gestion de la boîte de vitesses (pas entier <-> 1/2 pas)
+//------------------------------------------------------------------------------
+void startMoveAD(long cible) {
+    long dist = abs(cible - drvAD.getCount());
+    cptAccelAD = 0;
+    if ( dist > SEUIL_APPROCHE ) {
+        bApprocheAD = false;
+        drvAD.selPas();        // Pas entier : vitesse doublée pour les grands trajets
+        vitAD = VIT_DEPART;    // Démarre en douceur puis accélère jusqu'à VIT_CROISIERE
+    } else {
+        bApprocheAD = true;
+        drvAD.selPas2();       // Demi-pas : précision maximale sur courte distance
+        vitAD = defVit;
+    }
+}
+
+//------------------------------------------------------------------------------
+// Lance un déplacement DC avec gestion de la boîte de vitesses (pas entier <-> 1/2 pas)
+//------------------------------------------------------------------------------
+void startMoveDC(long cible) {
+    long dist = abs(cible - drvDC.getCount());
+    cptAccelDC = 0;
+    if ( dist > SEUIL_APPROCHE ) {
+        bApprocheDC = false;
+        drvDC.selPas();        // Pas entier : vitesse doublée pour les grands trajets
+        vitDC = VIT_DEPART;    // Démarre en douceur puis accélère jusqu'à VIT_CROISIERE
+    } else {
+        bApprocheDC = true;
+        drvDC.selPas2();       // Demi-pas : précision maximale sur courte distance
+        vitDC = defVit;
+    }
+}
 //-----------------------------------------------------------------------------
 // 400000 pas = 86.5 deg
 //------------------------------------------------------------------------------
@@ -1151,7 +1294,9 @@ void decodeCmd( String s)  {
             countAD = drvAD.getCount() + i;
             setSens( &drvAD, i );
 
-            vitAD = defVit;
+            //vitAD = defVit;
+            startMoveAD(countAD);
+            
             cptStart = cptMili;
             Serial.print("AD : ");
             Serial.print(countAD, DEC );
@@ -1188,7 +1333,8 @@ void decodeCmd( String s)  {
 
             setSens( &drvAD, (countAD - drvAD.getCount()) );
 
-            vitAD = defVit;
+            //vitAD = defVit;
+            startMoveAD(countAD);
             cptStart = cptMili;
             Serial.print("AD : ");
             Serial.print(countAD, DEC );
@@ -1224,7 +1370,9 @@ void decodeCmd( String s)  {
             countDC = drvDC.getCount() + i;
             setSens( &drvDC, i );
 
-            vitDC = defVit;
+            //vitDC = defVit;
+            startMoveDC(countDC);
+            
             cptStart = cptMili;
             Serial.print("DC : ");
             Serial.print(countDC, DEC );
@@ -1248,7 +1396,8 @@ void decodeCmd( String s)  {
             countDC = i;
             setSens( &drvDC, (i - drvDC.getCount()) );
 
-            vitDC = defVit;
+            //vitDC = defVit;
+            startMoveDC(countDC);
             cptStart = cptMili;
             Serial.print("DC : ");
             Serial.print(countDC, DEC );
@@ -1325,6 +1474,8 @@ void decodeCmd( String s)  {
         countAD = 0;
         countDC = 0;
         bCherche = false;
+        drvAD.selPas2();
+		drvDC.selPas2();
         Serial.println("--STOP--");
         break;
     //-------------------------------------------------------------------------
@@ -1632,12 +1783,22 @@ void loopBtn() {
 void computePosition() {
     float t;
 
+
     if ( vitDC != -1 )    {
-         if (   ( drvDC.getSens() && (drvDC.getCount()+countDCSideral) >= (countDC) )
+		// Freinage d'approche : repasse en demi-pas sur les derniers 0.5°
+		if ( !bApprocheDC && abs(countDC - drvDC.getCount()) <= SEUIL_APPROCHE ) {
+			bApprocheDC = true;
+			drvDC.selPas2();
+			vitDC = defVit;
+		}
+
+        if (    ( drvDC.getSens() && (drvDC.getCount()+countDCSideral) >= (countDC) )
              || (!drvDC.getSens() && (drvDC.getCount()+countDCSideral) <= (countDC) ) )
         {
             vitDC = -1;
             countDC = 0;
+            drvDC.selPas2(); // Sécurité : toujours revenir en demi-pas à l'arrêt
+            // ... garde la suite de ton bloc if (vitAD == -1) inchangée !
             
             if ( (vitAD == -1) )      {
                 t = (cptMili - cptStart)/10000.0;
@@ -1658,11 +1819,20 @@ void computePosition() {
         }
     }
     if ( vitAD != -1 )    {
-        if (   ( drvAD.getSens() && (drvAD.getCount()+countADSideral) >= (countAD) )
+		if ( !bApprocheAD && abs(countAD - drvAD.getCount()) <= SEUIL_APPROCHE ) {
+			bApprocheAD = true;
+			drvAD.selPas2();
+			vitAD = defVit;
+		}
+
+
+       if (   ( drvAD.getSens() && (drvAD.getCount()+countADSideral) >= (countAD) )
             || (!drvAD.getSens() && (drvAD.getCount()+countADSideral) <= (countAD) ) )
         {
             vitAD = -1;
             countAD = 0;
+            drvAD.selPas2(); // Sécurité : toujours revenir en demi-pas à l'arrêt
+            // ... garde la suite de ton bloc if (vitAD == -1) inchangée !
             
             if ( (vitDC == -1) )      {
                 t = (cptMili - cptStart)/10000.0;
